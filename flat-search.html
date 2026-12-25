@@ -23,6 +23,10 @@ button:disabled{opacity:.55;cursor:default}
 .controls{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin:14px 0}
 .controls label{font-size:.85rem;color:var(--mute);display:grid;gap:4px}
 .controls select{width:100%;color:var(--ink);font-size:1rem}
+#dates{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:10px;margin:0 0 12px}
+#dates fieldset{border:1px solid var(--line);border-radius:8px;padding:6px 10px 10px;margin:0;display:grid;grid-template-columns:1fr 1.3fr;gap:8px;min-width:0}
+#dates legend{font-size:.85rem;color:var(--mute);padding:0 4px}#dates select{min-width:0;width:100%}
+#span{grid-column:1/-1;margin:0;font-weight:600}
 .checks{display:flex;flex-wrap:wrap;gap:4px 18px}
 .checks label{display:flex;align-items:center;gap:8px;min-height:44px}
 .checks input{width:20px;min-height:20px;height:20px;accent-color:var(--accent)}
@@ -46,6 +50,12 @@ dialog::backdrop{background:#000b}
 iframe{width:100%;aspect-ratio:16/9;border:0;display:block;margin-bottom:10px}
 #status a{color:var(--accent);display:inline-block;padding:10px 0}
 #nojs{border:2px solid var(--accent);border-radius:8px;padding:12px;background:var(--card)}
+#seek{width:100%;height:44px;min-height:44px;padding:0;margin:0;border:0;background:none;accent-color:var(--accent);touch-action:none}
+.times{display:flex;justify-content:space-between;font-variant-numeric:tabular-nums;color:var(--mute);margin-top:-4px}
+.keys{display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;margin:10px 0}
+.foot{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-top:10px}
+.foot a{color:var(--accent);padding:10px 0}
+#pmsg{margin:4px 0}
 [hidden]{display:none!important}
 </style>
 </head>
@@ -62,8 +72,13 @@ iframe{width:100%;aspect-ratio:16/9;border:0;display:block;margin-bottom:10px}
 <option value="match">Word match</option><option value="new">Newest</option><option value="old">Oldest</option>
 <option value="few">Fewest views</option><option value="many">Most views</option><option value="mix">Shuffle</option><option value="yt">YouTube's order</option>
 </select></label>
-<label>Uploaded<select id="age"><option value="0">Any time</option><option value="7">Past week</option><option value="31">Past month</option><option value="366">Past year</option></select></label>
+<label>Uploaded<select id="age"><option value="0">Any time</option><option value="7">Past week</option><option value="31">Past month</option><option value="366">Past year</option><option value="before">Before a date</option><option value="since">From a date on</option><option value="between">Between dates</option></select></label>
 <label>Length<select id="len"><option value="">Any length</option><option value="s">Under 4 min</option><option value="m">4 to 20 min</option><option value="l">Over 20 min</option></select></label>
+</div>
+<div id="dates" hidden>
+<fieldset id="d1"><legend id="l1">Before</legend><select id="y1" aria-label="Year"></select><select id="m1" aria-label="Month"></select></fieldset>
+<fieldset id="d2"><legend>To</legend><select id="y2" aria-label="End year"></select><select id="m2" aria-label="End month"></select></fieldset>
+<p id="span"></p>
 </div>
 <div class="checks">
 <label><input type="checkbox" id="one" checked>One video per channel</label>
@@ -82,7 +97,14 @@ iframe{width:100%;aspect-ratio:16/9;border:0;display:block;margin-bottom:10px}
 <button id="save" type="button">Use this server first</button>
 </details>
 </main>
-<dialog id="dlg" aria-label="Video player"><div id="frame"></div><button id="close">Close</button></dialog>
+<dialog id="dlg" aria-label="Video player"><div id="frame"></div>
+<p id="pmsg" role="status" hidden></p>
+<div id="ctl" hidden>
+<input id="seek" type="range" min="0" max="1" step="1" value="0" aria-label="Video timeline">
+<div class="times"><span id="now">0:00</span><span id="total">0:00</span></div>
+<div class="keys"><button id="back" aria-label="Back 10 seconds">−10 s</button><button id="pp" class="main">Play</button><button id="fwd" aria-label="Forward 10 seconds">+10 s</button></div>
+</div>
+<div class="foot"><a id="yt" target="_blank" rel="noopener">Open on YouTube</a><button id="close">Close</button></div></dialog>
 <script>
 // Runs on its own so a problem in the main code below is shown instead of failing silently.
 window.onerror = function(m, f, line){ var n = document.getElementById('nojs'); n.hidden = false; n.textContent = 'The app hit an error: ' + m + ' (line ' + line + '). Send this message to Claude.'; };
@@ -99,7 +121,7 @@ const WHY = {
  few:'Least watched first, to surface videos that rarely get shown.', many:'Most watched first.',
  mix:'Random order. Every video has the same chance to be on top.', yt:"The order YouTube returned, for comparison."
 };
-let pool = [], source = null, next = null, query = '', run = 0, busy = false;
+let pool = [], source = null, next = null, query = '', sent = '', run = 0, busy = false;
 const store = { get(k){try{return localStorage.getItem(k)}catch{return null}}, set(k,v){try{localStorage.setItem(k,v)}catch{}} };
 
 async function getJSON(url){
@@ -155,13 +177,39 @@ function fail(q){
     : 'No search server answered. ' + why.join('; ') + '.';
   box.replaceChildren(el('p','',msg), link);
 }
+const MONTHS = ['January','February','March','April','May','June','July','August','September','October','November','December'];
+const custom = () => ['before','since','between'].includes($('age').value);
+for(const n of [1,2]){
+  for(let y = new Date().getFullYear(); y >= 2005; y--) $('y'+n).append(new Option(y, y));
+  $('m'+n).append(new Option('Whole year', ''), ...MONTHS.map((m,i) => new Option(m, i)));
+  $('y'+n).value = 2007;
+}
+// Start (included) and end (not included) of the chosen upload dates, in UTC milliseconds.
+function range(){
+  const mode = $('age').value, y1 = +$('y1').value, m1 = $('m1').value, y2 = +$('y2').value, m2 = $('m2').value;
+  const start = (y,m) => Date.UTC(y, +(m || 0), 1), end = (y,m) => m === '' ? Date.UTC(y+1,0,1) : Date.UTC(y, +m+1, 1);
+  if(mode === 'before') return {lo:null, hi:start(y1,m1)};
+  if(mode === 'since') return {lo:start(y1,m1), hi:null};
+  if(mode === 'between') return start(y1,m1) < end(y2,m2) ? {lo:start(y1,m1), hi:end(y2,m2)} : {lo:start(y2,m2), hi:end(y1,m1)};
+  return +mode ? {lo:Date.now() - mode*864e5, hi:null} : {lo:null, hi:null};
+}
+const day = t => new Date(t).toISOString().slice(0,10);
+// YouTube understands before: and after: inside the search words.
+function dated(q){ const {lo,hi} = range(); return q + (lo !== null ? ' after:' + day(lo) : '') + (hi !== null ? ' before:' + day(hi) : ''); }
+function showDates(){
+  const mode = $('age').value, nice = t => { const d = new Date(t); return MONTHS[d.getUTCMonth()] + ' ' + d.getUTCFullYear(); };
+  $('dates').hidden = !custom(); $('d2').hidden = mode !== 'between'; $('l1').textContent = mode === 'before' ? 'Before' : 'From';
+  if(!custom()) return;
+  const {lo,hi} = range();
+  $('span').textContent = lo === null ? 'Uploaded before ' + nice(hi) : hi === null ? 'Uploaded in ' + nice(lo) + ' or later' : 'Uploaded from ' + nice(lo) + ' to ' + nice(hi - 1);
+}
 async function search(){
   const q = $('q').value.trim(); if(!q) return;
-  const mine = ++run; query = q; pool = []; next = null; source = null; busy = true;
+  const mine = ++run; query = q; sent = dated(q); pool = []; next = null; source = null; busy = true;
   render(); $('status').textContent = 'Searching…';
-  const hit = await connect(q, mine);
+  const hit = await connect(sent, mine);
   if(mine !== run) return;
-  if(!hit){ busy = false; fail(q); return; }
+  if(!hit){ busy = false; fail(sent); return; }
   source = hit.src; add(hit.page); render();
   await grow(2, mine);
 }
@@ -169,7 +217,7 @@ async function grow(pages, mine){
   busy = true; render();
   let failed = false;
   for(let i = 0; i < pages && next; i++){
-    try { const p = await fetchPage(source, query, next); if(mine !== run) return; add(p); render(); }
+    try { const p = await fetchPage(source, sent, next); if(mine !== run) return; add(p); render(); }
     catch { failed = true; break; }
   }
   if(mine !== run) return;
@@ -183,10 +231,12 @@ function score(v, qs){
   return qs.reduce((n,w) => n + (t.has(w) ? 3 : 0) + (d.has(w) ? 1 : 0), 0);
 }
 function arrange(){
-  const mode = $('sort').value, qs = [...new Set(words(query))], len = $('len').value, age = +$('age').value;
+  const mode = $('sort').value, qs = [...new Set(words(query))], len = $('len').value, {lo,hi} = range(), own = custom();
   let a = pool.filter(v => {
     if($('shorts').checked && v.short) return false;
-    if(age && (!v.time || Date.now() - v.time > age*864e5)) return false;
+    if(!own && lo !== null && (!v.time || v.time < lo)) return false;
+    // YouTube only says "19 years ago", so a shown date can be up to a year late. Drop only clear misses.
+    if(own && v.time && (lo !== null && v.time < lo - 864e5 || hi !== null && v.time > hi + 367*864e5)) return false;
     if(len && v.secs === null) return false;
     return !len || (len === 's' ? v.secs < 240 : len === 'm' ? v.secs >= 240 && v.secs <= 1200 : v.secs > 1200);
   });
@@ -211,12 +261,51 @@ function card(v){
   if(/^https?:$/.test(location.protocol)) a.onclick = e => { if(e.ctrlKey||e.metaKey||e.shiftKey) return; e.preventDefault(); play(v); };
   return li;
 }
-function play(v){
-  const f = el('iframe'); f.src = `https://www.youtube-nocookie.com/embed/${v.id}?autoplay=1&rel=0`; f.title = v.title;
-  f.allow = 'autoplay; encrypted-media; fullscreen; picture-in-picture'; f.allowFullscreen = true; f.referrerPolicy = 'strict-origin-when-cross-origin';
-  $('frame').replaceChildren(f); $('dlg').showModal();
+let player = null, ready = false, dragging = false, timer = 0, session = 0, api = null;
+// YouTube's own script lets the page read and move the video's position.
+function loadApi(){
+  if(window.YT && YT.Player) return Promise.resolve();
+  return api = api || new Promise((ok, no) => {
+    const t = el('script'); t.src = 'https://www.youtube.com/iframe_api';
+    window.onYouTubeIframeAPIReady = ok; t.onerror = () => { api = null; t.remove(); no(); };
+    document.head.append(t);
+  });
 }
-$('dlg').onclose = () => $('frame').replaceChildren();
+function play(v){
+  const mine = ++session, f = el('iframe');
+  f.src = `https://www.youtube-nocookie.com/embed/${v.id}?autoplay=1&rel=0&playsinline=1&enablejsapi=1&origin=${encodeURIComponent(location.origin)}`; f.title = v.title;
+  f.allow = 'autoplay; encrypted-media; fullscreen; picture-in-picture'; f.allowFullscreen = true; f.referrerPolicy = 'strict-origin-when-cross-origin';
+  $('yt').href = 'https://www.youtube.com/watch?v=' + v.id;
+  $('ctl').hidden = true; $('pmsg').hidden = true; ready = false; dragging = false;
+  $('frame').replaceChildren(f); $('dlg').showModal();
+  loadApi().then(() => {
+    if(mine !== session) return;
+    player = new YT.Player(f, { events:{
+      onReady(){ if(mine !== session) return; ready = true; $('ctl').hidden = false; tick(); timer = setInterval(tick, 250); },
+      onStateChange(){ if(mine === session) tick(); },
+      onError(e){ if(mine !== session) return; $('ctl').hidden = true; $('pmsg').hidden = false;
+        $('pmsg').textContent = e.data === 100 ? 'This video was removed or is private.' : 'This video cannot play here. Open it on YouTube instead.'; }
+    }});
+  }).catch(() => {});
+}
+function setTime(s, d){
+  $('seek').max = Math.max(1, Math.floor(d)); if(!dragging) $('seek').value = s;
+  const at = dragging ? +$('seek').value : s;
+  $('now').textContent = clock(at); $('total').textContent = d ? clock(d) : 'Live';
+  $('seek').setAttribute('aria-valuetext', clock(at) + ' of ' + clock(d)); $('seek').disabled = !d;
+}
+function tick(){
+  if(!ready) return;
+  setTime(player.getCurrentTime() || 0, player.getDuration() || 0);
+  $('pp').textContent = [1,3].includes(player.getPlayerState()) ? 'Pause' : 'Play';
+}
+function jump(s){ if(ready){ const d = player.getDuration() || 0; s = Math.max(0, d ? Math.min(d - 1, s) : s); player.seekTo(s, true); setTime(s, d); } }
+$('seek').oninput = () => { dragging = true; $('now').textContent = clock(+$('seek').value); };
+$('seek').onchange = () => { const s = +$('seek').value; dragging = false; jump(s); };
+$('back').onclick = () => { if(ready) jump(player.getCurrentTime() - 10); };
+$('fwd').onclick = () => { if(ready) jump(player.getCurrentTime() + 10); };
+$('pp').onclick = () => { if(ready) [1,3].includes(player.getPlayerState()) ? player.pauseVideo() : player.playVideo(); };
+$('dlg').onclose = () => { session++; clearInterval(timer); ready = false; player = null; $('frame').replaceChildren(); };
 $('close').onclick = () => $('dlg').close();
 function render(){
   $('about').textContent = WHY[$('sort').value];
@@ -225,7 +314,8 @@ function render(){
   if(source) $('status').textContent = a.length ? `Showing ${a.length} of ${pool.length} videos found.` : pool.length ? 'No videos fit these filters. Loosen one or load more.' : 'No videos found. Try other words.';
 }
 $('form').onsubmit = e => { e.preventDefault(); $('q').blur(); search(); };
-for(const id of ['sort','age','len','one','shorts','views']) $(id).onchange = () => { if(id === 'sort' && $('sort').value === 'mix') pool.forEach(v => v.rnd = Math.random()); render(); };
+for(const id of ['age','y1','m1','y2','m2']) $(id).onchange = () => { showDates(); if($('q').value.trim() && query) search(); };
+for(const id of ['sort','len','one','shorts','views']) $(id).onchange = () => { if(id === 'sort' && $('sort').value === 'mix') pool.forEach(v => v.rnd = Math.random()); render(); };
 $('more').onclick = () => { if(!busy) grow(2, run); };
 $('custom').value = store.get('flat-server') || '';
 $('save').onclick = () => {
@@ -233,7 +323,7 @@ $('save').onclick = () => {
   if(raw){ try { const p = new URL(raw); if(p.protocol !== 'https:') throw 0; u = p.href.replace(/\/+$/,''); } catch { $('save').textContent = 'Needs a full https:// address'; return; } }
   store.set('flat-server', u); $('save').textContent = u ? 'Saved' : 'Using default servers'; if($('q').value.trim()) search();
 };
-render();
+showDates(); render();
 $('status').textContent = 'Type something to search.';
 $('nojs').hidden = true;
 </script>
