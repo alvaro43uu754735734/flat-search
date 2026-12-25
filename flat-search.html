@@ -1,0 +1,241 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="strict-origin-when-cross-origin">
+<title>Flat Search</title>
+<style>
+:root{--bg:#eef1ee;--card:#fff;--ink:#17211c;--mute:#56635c;--line:#cbd3cd;--accent:#0b6b4f;--on:#fff;color-scheme:light}
+@media(prefers-color-scheme:dark){:root{--bg:#121815;--card:#1b231f;--ink:#e8efea;--mute:#a0aea6;--line:#35413a;--accent:#6fd3ae;--on:#0d1a14;color-scheme:dark}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.45 system-ui,sans-serif}
+main,header{max-width:1100px;margin:auto;padding:16px}
+header{padding-bottom:0}
+h1{font-size:1.5rem;margin:0 0 12px;letter-spacing:-.02em}
+form{display:flex;gap:8px}
+input,select,button{font:inherit;color:inherit;min-height:44px;border:1px solid var(--line);border-radius:8px;background:var(--card);padding:0 12px}
+form input{flex:1;min-width:0}
+button{cursor:pointer}
+button.main{background:var(--accent);color:var(--on);border-color:var(--accent);font-weight:600}
+button:disabled{opacity:.55;cursor:default}
+:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
+.controls{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin:14px 0}
+.controls label{font-size:.85rem;color:var(--mute);display:grid;gap:4px}
+.controls select{width:100%;color:var(--ink);font-size:1rem}
+.checks{display:flex;flex-wrap:wrap;gap:4px 18px}
+.checks label{display:flex;align-items:center;gap:8px;min-height:44px}
+.checks input{width:20px;min-height:20px;height:20px;accent-color:var(--accent)}
+#about{border-left:3px solid var(--accent);padding-left:10px;margin:10px 0;color:var(--mute)}
+#status{min-height:1.5em;margin:8px 0;overflow-wrap:anywhere}
+#list{list-style:none;margin:0;padding:0;display:grid;gap:14px;grid-template-columns:repeat(auto-fill,minmax(260px,1fr))}
+#list li{background:var(--card);border:1px solid var(--line);border-radius:10px;overflow:hidden}
+#list a{color:inherit;text-decoration:none;display:block}
+.pic{position:relative;aspect-ratio:16/9;background:var(--line)}
+.pic img{width:100%;height:100%;object-fit:cover;display:block}
+.len{position:absolute;right:6px;bottom:6px;background:#000c;color:#fff;border-radius:4px;padding:1px 6px;font-size:.8rem}
+.txt{padding:10px 12px 12px}
+.txt h2{font-size:1rem;line-height:1.3;margin:0 0 6px;overflow-wrap:anywhere}
+.txt p{margin:0;font-size:.875rem;color:var(--mute);overflow-wrap:anywhere}
+#more{display:block;margin:20px auto}
+details{margin:24px 0;color:var(--mute)}
+summary{cursor:pointer;min-height:44px;display:flex;align-items:center}
+details input{width:100%;margin:6px 0}
+dialog{border:0;border-radius:10px;padding:10px;width:min(900px,96vw);background:var(--card);color:var(--ink)}
+dialog::backdrop{background:#000b}
+iframe{width:100%;aspect-ratio:16/9;border:0;display:block;margin-bottom:10px}
+#status a{color:var(--accent);display:inline-block;padding:10px 0}
+#nojs{border:2px solid var(--accent);border-radius:8px;padding:12px;background:var(--card)}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<header>
+<h1>Flat Search</h1>
+<p id="nojs">The app's code is not running here. This viewer only shows the page, so search can't work in it. Open this file in Chrome: long-press the file, choose "Open with", then Chrome. Pressing Search here opens the Piped website instead.</p>
+<form id="form" role="search" action="https://piped.private.coffee/results" method="get" target="_blank">
+<input id="q" name="search_query" type="search" placeholder="Search YouTube videos" aria-label="Search YouTube videos" autocomplete="off" required>
+<button class="main">Search</button>
+</form>
+<div class="controls">
+<label>Order by<select id="sort">
+<option value="match">Word match</option><option value="new">Newest</option><option value="old">Oldest</option>
+<option value="few">Fewest views</option><option value="many">Most views</option><option value="mix">Shuffle</option><option value="yt">YouTube's order</option>
+</select></label>
+<label>Uploaded<select id="age"><option value="0">Any time</option><option value="7">Past week</option><option value="31">Past month</option><option value="366">Past year</option></select></label>
+<label>Length<select id="len"><option value="">Any length</option><option value="s">Under 4 min</option><option value="m">4 to 20 min</option><option value="l">Over 20 min</option></select></label>
+</div>
+<div class="checks">
+<label><input type="checkbox" id="one" checked>One video per channel</label>
+<label><input type="checkbox" id="shorts" checked>Hide Shorts</label>
+<label><input type="checkbox" id="views">Hide view counts</label>
+</div>
+</header>
+<main>
+<p id="about"></p>
+<p id="status" role="status"></p>
+<ul id="list"></ul>
+<button id="more" hidden>Load more videos</button>
+<details><summary>Search server</summary>
+<p>Searches go through volunteer-run servers that read YouTube without an account. They can see your search words, and they sometimes go offline. If search stops working, paste the API address of another Piped or Invidious server.</p>
+<input id="custom" type="url" placeholder="https://api.example.org" aria-label="Custom server address">
+<button id="save" type="button">Use this server first</button>
+</details>
+</main>
+<dialog id="dlg" aria-label="Video player"><div id="frame"></div><button id="close">Close</button></dialog>
+<script>
+// Runs on its own so a problem in the main code below is shown instead of failing silently.
+window.onerror = function(m, f, line){ var n = document.getElementById('nojs'); n.hidden = false; n.textContent = 'The app hit an error: ' + m + ' (line ' + line + '). Send this message to Claude.'; };
+</script>
+<script>
+const $ = id => document.getElementById(id);
+const SERVERS = ['https://api.piped.private.coffee','https://pipedapi.ducks.party','https://pipedapi.kavin.rocks','https://yt.chocolatemoo53.com'];
+const INVIDIOUS = /chocolatemoo/;
+let blocked = false, why = [];
+addEventListener('securitypolicyviolation', e => { if(/connect|default/.test(e.effectiveDirective)) blocked = true; });
+const WHY = {
+ match:'Videos with more of your words in the title come first, then the description. Ties are random. Views and channel size are ignored.',
+ new:'Most recent upload first. YouTube gives rough dates for older videos.', old:'Earliest upload first. YouTube gives rough dates for older videos.',
+ few:'Least watched first, to surface videos that rarely get shown.', many:'Most watched first.',
+ mix:'Random order. Every video has the same chance to be on top.', yt:"The order YouTube returned, for comparison."
+};
+let pool = [], source = null, next = null, query = '', run = 0, busy = false;
+const store = { get(k){try{return localStorage.getItem(k)}catch{return null}}, set(k,v){try{localStorage.setItem(k,v)}catch{}} };
+
+async function getJSON(url){
+  const c = new AbortController(), t = setTimeout(() => c.abort(), 9000);
+  try { const r = await fetch(url,{signal:c.signal,credentials:'omit',referrerPolicy:'no-referrer'}); if(!r.ok) throw Error(r.status); return await r.json(); }
+  finally { clearTimeout(t); }
+}
+const num = v => Number.isFinite(v) && v >= 0 ? v : null;
+function fromPiped(d){
+  if(!d || !Array.isArray(d.items)) throw Error('bad reply');
+  return { next:d.nextpage || null, items:d.items.filter(v => v.type === 'stream').map(v => ({
+    id:(String(v.url).match(/[?&]v=([\w-]{11})/) || [])[1], title:v.title || '', channel:v.uploaderName || '', chan:v.uploaderUrl || v.uploaderName,
+    desc:v.shortDescription || '', secs:num(v.duration), views:num(v.views), time:v.uploaded > 0 ? v.uploaded : null, ago:v.uploadedDate || '', short:!!v.isShort })) };
+}
+function fromInvidious(d, page){
+  if(!Array.isArray(d)) throw Error('bad reply');
+  return { next:d.length ? page + 1 : null, items:d.filter(v => v.type === 'video').map(v => ({
+    id:/^[\w-]{11}$/.test(v.videoId) ? v.videoId : null, title:v.title || '', channel:v.author || '', chan:v.authorId || v.author,
+    desc:v.description || '', secs:v.liveNow ? null : num(v.lengthSeconds), views:num(v.viewCount), time:v.published > 0 ? v.published*1000 : null, ago:v.publishedText || '', short:false })) };
+}
+async function fetchPage(src, q, token){
+  const e = encodeURIComponent(q);
+  if(src.kind === 'piped') return fromPiped(await getJSON(token ? `${src.url}/nextpage/search?q=${e}&filter=videos&nextpage=${encodeURIComponent(token)}` : `${src.url}/search?q=${e}&filter=videos`));
+  const page = token || 1;
+  return fromInvidious(await getJSON(`${src.url}/api/v1/search?q=${e}&type=video&page=${page}`), page);
+}
+function add(page){
+  const seen = new Set(pool.map(v => v.id));
+  for(const v of page.items) if(v.id && !seen.has(v.id)){ seen.add(v.id); pool.push({...v, rank:pool.length + 1, rnd:Math.random()}); }
+  next = page.next;
+}
+async function connect(q, mine){
+  const custom = store.get('flat-server');
+  why = []; blocked = false;
+  const tries = [];
+  if(custom) tries.push({url:custom,kind:'piped'},{url:custom,kind:'inv'});
+  for(const url of SERVERS) tries.push({url,kind:INVIDIOUS.test(url) ? 'inv' : 'piped'});
+  for(const s of tries){
+    if(mine !== run) return null;
+    try { return {src:s, page:await fetchPage(s,q)}; }
+    catch(e){ why.push(new URL(s.url).host + ': ' + (e.name === 'AbortError' ? 'too slow' : /^\d+$/.test(e.message) ? 'error ' + e.message : e.message === 'bad reply' ? 'unreadable reply' : 'could not connect')); }
+    await new Promise(r => setTimeout(r, 50)); // the browser reports a blocked request just after it fails
+    if(blocked) return null;
+  }
+  return null;
+}
+function fail(q){
+  const box = $('status'), link = el('a','','Search on the Piped website instead');
+  link.href = 'https://piped.private.coffee/results?search_query=' + encodeURIComponent(q); link.target = '_blank'; link.rel = 'noopener';
+  const msg = blocked || window.top !== window
+    ? 'This preview blocks the app from reaching the internet. Download the file, then open it in Chrome from your Downloads.'
+    : navigator.onLine === false ? 'You are offline. Connect to the internet and search again.'
+    : 'No search server answered. ' + why.join('; ') + '.';
+  box.replaceChildren(el('p','',msg), link);
+}
+async function search(){
+  const q = $('q').value.trim(); if(!q) return;
+  const mine = ++run; query = q; pool = []; next = null; source = null; busy = true;
+  render(); $('status').textContent = 'Searching…';
+  const hit = await connect(q, mine);
+  if(mine !== run) return;
+  if(!hit){ busy = false; fail(q); return; }
+  source = hit.src; add(hit.page); render();
+  await grow(2, mine);
+}
+async function grow(pages, mine){
+  busy = true; render();
+  let failed = false;
+  for(let i = 0; i < pages && next; i++){
+    try { const p = await fetchPage(source, query, next); if(mine !== run) return; add(p); render(); }
+    catch { failed = true; break; }
+  }
+  if(mine !== run) return;
+  busy = false; render();
+  if(failed) $('status').textContent += ' The server stopped before sending more.';
+}
+const plain = s => s.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'');
+const words = s => plain(s).match(/[\p{L}\p{N}]+/gu) || [];
+function score(v, qs){
+  const t = new Set(words(v.title)), d = new Set(words(v.desc));
+  return qs.reduce((n,w) => n + (t.has(w) ? 3 : 0) + (d.has(w) ? 1 : 0), 0);
+}
+function arrange(){
+  const mode = $('sort').value, qs = [...new Set(words(query))], len = $('len').value, age = +$('age').value;
+  let a = pool.filter(v => {
+    if($('shorts').checked && v.short) return false;
+    if(age && (!v.time || Date.now() - v.time > age*864e5)) return false;
+    if(len && v.secs === null) return false;
+    return !len || (len === 's' ? v.secs < 240 : len === 'm' ? v.secs >= 240 && v.secs <= 1200 : v.secs > 1200);
+  });
+  const by = (key,dir) => (x,y) => x[key] === null ? (y[key] === null ? 0 : 1) : y[key] === null ? -1 : dir*(x[key]-y[key]);
+  if(mode === 'match'){ const m = new Map(a.map(v => [v.id,score(v,qs)])); a.sort((x,y) => m.get(y.id)-m.get(x.id) || x.rnd-y.rnd); }
+  else a.sort({new:by('time',-1),old:by('time',1),few:by('views',1),many:by('views',-1),mix:by('rnd',1),yt:by('rank',1)}[mode]);
+  if($('one').checked){ const c = new Set(); a = a.filter(v => !c.has(v.chan) && c.add(v.chan)); }
+  return a;
+}
+const clock = s => { const h=Math.floor(s/3600), m=Math.floor(s%3600/60), x=String(Math.floor(s%60)).padStart(2,'0'); return h ? `${h}:${String(m).padStart(2,'0')}:${x}` : `${m}:${x}`; };
+const short = new Intl.NumberFormat('en',{notation:'compact',maximumFractionDigits:1});
+function el(tag, cls, text){ const e = document.createElement(tag); if(cls) e.className = cls; if(text) e.textContent = text; return e; }
+function card(v){
+  const li = el('li'), a = el('a'), pic = el('div','pic'), img = el('img'), txt = el('div','txt');
+  a.href = 'https://www.youtube.com/watch?v=' + v.id; a.target = '_blank'; a.rel = 'noopener';
+  img.src = `https://i.ytimg.com/vi/${v.id}/mqdefault.jpg`; img.alt = ''; img.loading = 'lazy'; pic.append(img);
+  if(v.secs) pic.append(el('span','len',clock(v.secs)));
+  const info = [v.ago]; if(!$('views').checked && v.views !== null) info.push(short.format(v.views) + ' views');
+  txt.append(el('h2','',v.title), el('p','',v.channel), el('p','',info.filter(Boolean).join(', ')), el('p','','YouTube put this at #' + v.rank));
+  a.append(pic,txt); li.append(a);
+  // YouTube's embedded player refuses pages opened as a local file, so those open YouTube instead.
+  if(/^https?:$/.test(location.protocol)) a.onclick = e => { if(e.ctrlKey||e.metaKey||e.shiftKey) return; e.preventDefault(); play(v); };
+  return li;
+}
+function play(v){
+  const f = el('iframe'); f.src = `https://www.youtube-nocookie.com/embed/${v.id}?autoplay=1&rel=0`; f.title = v.title;
+  f.allow = 'autoplay; encrypted-media; fullscreen; picture-in-picture'; f.allowFullscreen = true; f.referrerPolicy = 'strict-origin-when-cross-origin';
+  $('frame').replaceChildren(f); $('dlg').showModal();
+}
+$('dlg').onclose = () => $('frame').replaceChildren();
+$('close').onclick = () => $('dlg').close();
+function render(){
+  $('about').textContent = WHY[$('sort').value];
+  const a = arrange(); $('list').replaceChildren(...a.map(card));
+  $('more').hidden = !next; $('more').disabled = busy; $('more').textContent = busy ? 'Loading…' : 'Load more videos';
+  if(source) $('status').textContent = a.length ? `Showing ${a.length} of ${pool.length} videos found.` : pool.length ? 'No videos fit these filters. Loosen one or load more.' : 'No videos found. Try other words.';
+}
+$('form').onsubmit = e => { e.preventDefault(); $('q').blur(); search(); };
+for(const id of ['sort','age','len','one','shorts','views']) $(id).onchange = () => { if(id === 'sort' && $('sort').value === 'mix') pool.forEach(v => v.rnd = Math.random()); render(); };
+$('more').onclick = () => { if(!busy) grow(2, run); };
+$('custom').value = store.get('flat-server') || '';
+$('save').onclick = () => {
+  const raw = $('custom').value.trim(); let u = '';
+  if(raw){ try { const p = new URL(raw); if(p.protocol !== 'https:') throw 0; u = p.href.replace(/\/+$/,''); } catch { $('save').textContent = 'Needs a full https:// address'; return; } }
+  store.set('flat-server', u); $('save').textContent = u ? 'Saved' : 'Using default servers'; if($('q').value.trim()) search();
+};
+render();
+$('status').textContent = 'Type something to search.';
+$('nojs').hidden = true;
+</script>
+</body>
+</html>
