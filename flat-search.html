@@ -26,6 +26,9 @@ button:disabled{opacity:.55;cursor:default}
 #dates{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:10px;margin:0 0 12px}
 #dates fieldset{border:1px solid var(--line);border-radius:8px;padding:6px 10px 10px;margin:0;display:grid;grid-template-columns:1fr 1.3fr;gap:8px;min-width:0}
 #dates legend{font-size:.85rem;color:var(--mute);padding:0 4px}#dates select{min-width:0;width:100%}
+#vbox{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:0 0 12px}
+#vbox label{font-size:.85rem;color:var(--mute);display:grid;gap:4px;align-content:end}#vbox input{width:100%;min-width:0;font-size:1rem;color:var(--ink)}
+#vsay{grid-column:1/-1;margin:0;font-weight:600}
 #span{grid-column:1/-1;margin:0;font-weight:600}
 .checks{display:flex;flex-wrap:wrap;gap:4px 18px}
 .checks label{display:flex;align-items:center;gap:8px;min-height:44px}
@@ -74,11 +77,17 @@ iframe{width:100%;aspect-ratio:16/9;border:0;display:block;margin-bottom:10px}
 </select></label>
 <label>Uploaded<select id="age"><option value="0">Any time</option><option value="7">Past week</option><option value="31">Past month</option><option value="366">Past year</option><option value="before">Before a date</option><option value="since">From a date on</option><option value="between">Between dates</option></select></label>
 <label>Length<select id="len"><option value="">Any length</option><option value="s">Under 4 min</option><option value="m">4 to 20 min</option><option value="l">Over 20 min</option></select></label>
+<label>Views<select id="vmode"><option value="">Any number</option><option value="under">Under</option><option value="least">At least</option><option value="range">Between</option></select></label>
 </div>
 <div id="dates" hidden>
 <fieldset id="d1"><legend id="l1">Before</legend><select id="y1" aria-label="Year"></select><select id="m1" aria-label="Month"></select></fieldset>
 <fieldset id="d2"><legend>To</legend><select id="y2" aria-label="End year"></select><select id="m2" aria-label="End month"></select></fieldset>
 <p id="span"></p>
+</div>
+<div id="vbox" hidden>
+<label><span id="vl">Under how many views</span><input id="v1" type="text" inputmode="numeric" autocomplete="off" value="30"></label>
+<label id="vto">To<input id="v2" type="text" inputmode="numeric" autocomplete="off" value="200"></label>
+<p id="vsay"></p>
 </div>
 <div class="checks">
 <label><input type="checkbox" id="one" checked>One video per channel</label>
@@ -203,6 +212,24 @@ function showDates(){
   const {lo,hi} = range();
   $('span').textContent = lo === null ? 'Uploaded before ' + nice(hi) : hi === null ? 'Uploaded in ' + nice(lo) + ' or later' : 'Uploaded from ' + nice(lo) + ' to ' + nice(hi - 1);
 }
+// Accepts 1000, 1,000 and 1.000. Returns null when the box holds no number.
+const count = id => { const d = $(id).value.replace(/\D/g,''); return d ? +d : null; };
+// Lowest and highest view count allowed, both included. null means no limit.
+function viewRange(){
+  const mode = $('vmode').value, a = count('v1'), b = count('v2');
+  if(mode === 'under') return {min:null, max:a === null ? null : a - 1};
+  if(mode === 'least') return {min:a, max:null};
+  if(mode === 'range') return a !== null && b !== null && a > b ? {min:b, max:a} : {min:a, max:b};
+  return {min:null, max:null};
+}
+const byViews = () => { const {min,max} = viewRange(); return min !== null || max !== null; };
+function showViews(){
+  const mode = $('vmode').value, n = x => x.toLocaleString('en'), {min,max} = viewRange();
+  $('vbox').hidden = !mode; $('vto').hidden = mode !== 'range';
+  $('vl').textContent = mode === 'under' ? 'Under how many views' : mode === 'least' ? 'At least how many views' : 'From';
+  $('vsay').textContent = min === null && max === null ? 'Type a number of views.' : mode === 'under' ? 'Under ' + n(max + 1) + ' views'
+    : max === null ? 'At least ' + n(min) + ' views' : min === null ? 'Up to ' + n(max) + ' views' : 'From ' + n(min) + ' to ' + n(max) + ' views';
+}
 async function search(){
   const q = $('q').value.trim(); if(!q) return;
   const mine = ++run; query = q; sent = dated(q); pool = []; next = null; source = null; busy = true;
@@ -216,8 +243,10 @@ async function search(){
 async function grow(pages, mine){
   busy = true; render();
   let failed = false;
-  for(let i = 0; i < pages && next; i++){
-    try { const p = await fetchPage(source, sent, next); if(mine !== run) return; add(p); render(); }
+  // YouTube cannot search by views, so keep reading pages until enough videos match.
+  for(let i = 0, stale = 0; next && stale < 2 && (i < pages || byViews() && i < 12 && arrange().length < 12); i++){
+    const had = pool.length;
+    try { const p = await fetchPage(source, sent, next); if(mine !== run) return; add(p); stale = pool.length > had ? 0 : stale + 1; render(); }
     catch { failed = true; break; }
   }
   if(mine !== run) return;
@@ -231,9 +260,10 @@ function score(v, qs){
   return qs.reduce((n,w) => n + (t.has(w) ? 3 : 0) + (d.has(w) ? 1 : 0), 0);
 }
 function arrange(){
-  const mode = $('sort').value, qs = [...new Set(words(query))], len = $('len').value, {lo,hi} = range(), own = custom();
+  const mode = $('sort').value, qs = [...new Set(words(query))], len = $('len').value, {lo,hi} = range(), own = custom(), {min,max} = viewRange();
   let a = pool.filter(v => {
     if($('shorts').checked && v.short) return false;
+    if((min !== null || max !== null) && (v.views === null || min !== null && v.views < min || max !== null && v.views > max)) return false;
     if(!own && lo !== null && (!v.time || v.time < lo)) return false;
     // YouTube only says "19 years ago", so a shown date can be up to a year late. Drop only clear misses.
     if(own && v.time && (lo !== null && v.time < lo - 864e5 || hi !== null && v.time > hi + 367*864e5)) return false;
@@ -311,10 +341,13 @@ function render(){
   $('about').textContent = WHY[$('sort').value];
   const a = arrange(); $('list').replaceChildren(...a.map(card));
   $('more').hidden = !next; $('more').disabled = busy; $('more').textContent = busy ? 'Loading…' : 'Load more videos';
-  if(source) $('status').textContent = a.length ? `Showing ${a.length} of ${pool.length} videos found.` : pool.length ? 'No videos fit these filters. Loosen one or load more.' : 'No videos found. Try other words.';
+  if(source && busy && byViews() && a.length < 12) $('status').textContent = `Looking for matches: ${a.length} so far, ${pool.length} videos checked…`;
+  else if(source) $('status').textContent = a.length ? `Showing ${a.length} of ${pool.length} videos found.` : pool.length ? byViews() ? `None of the ${pool.length} videos checked fit. ` + (next ? 'Load more, or change the views, dates or words.' : 'Change the views, dates or words.') : 'No videos fit these filters. Loosen one or load more.' : 'No videos found. Try other words.';
 }
 $('form').onsubmit = e => { e.preventDefault(); $('q').blur(); search(); };
 for(const id of ['age','y1','m1','y2','m2']) $(id).onchange = () => { showDates(); if($('q').value.trim() && query) search(); };
+for(const id of ['vmode','v1','v2']) $(id).onchange = () => { showViews(); render(); if(source && !busy) grow(0, run); };
+for(const id of ['v1','v2']) $(id).oninput = showViews;
 for(const id of ['sort','len','one','shorts','views']) $(id).onchange = () => { if(id === 'sort' && $('sort').value === 'mix') pool.forEach(v => v.rnd = Math.random()); render(); };
 $('more').onclick = () => { if(!busy) grow(2, run); };
 $('custom').value = store.get('flat-server') || '';
@@ -323,7 +356,7 @@ $('save').onclick = () => {
   if(raw){ try { const p = new URL(raw); if(p.protocol !== 'https:') throw 0; u = p.href.replace(/\/+$/,''); } catch { $('save').textContent = 'Needs a full https:// address'; return; } }
   store.set('flat-server', u); $('save').textContent = u ? 'Saved' : 'Using default servers'; if($('q').value.trim()) search();
 };
-showDates(); render();
+showDates(); showViews(); render();
 $('status').textContent = 'Type something to search.';
 $('nojs').hidden = true;
 </script>
